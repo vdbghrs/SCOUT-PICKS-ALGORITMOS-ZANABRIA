@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCOUT PICKS · En vivo</title>
+<style>
+  :root { --fondo:#0f1419; --tarjeta:#1a2129; --borde:#2a333d; --texto:#e6e9ec; --suave:#8b96a3; --vivo:#e5484d; --acento:#3dd68c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, Segoe UI, Roboto, sans-serif; background:var(--fondo); color:var(--texto); }
+  header { padding:16px 20px; border-bottom:1px solid var(--borde); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; }
+  #conexion { font-size:12px; color:var(--suave); margin-left:auto; }
+  #conexion.ok::before { content:"● "; color:var(--acento); }
+  nav { display:flex; gap:8px; padding:12px 20px; overflow-x:auto; }
+  nav button { background:var(--tarjeta); color:var(--texto); border:1px solid var(--borde); border-radius:999px; padding:6px 14px; cursor:pointer; white-space:nowrap; font-size:14px; }
+  nav button.activo { background:var(--texto); color:var(--fondo); }
+  main { padding:0 20px 40px; max-width:900px; }
+  h2 { font-size:14px; color:var(--suave); text-transform:uppercase; letter-spacing:.05em; margin:24px 0 8px; }
+  .partido { background:var(--tarjeta); border:1px solid var(--borde); border-radius:10px; padding:12px 14px; margin-bottom:8px; transition: border-color .6s; }
+  .partido.flash { border-color:var(--acento); }
+  .cabecera { display:flex; justify-content:space-between; font-size:12px; color:var(--suave); margin-bottom:6px; gap:8px; }
+  .vivo { color:var(--vivo); font-weight:600; }
+  .fila { display:flex; align-items:center; gap:8px; padding:2px 0; }
+  .fila img { width:20px; height:20px; object-fit:contain; }
+  .fila .nombre { flex:1; }
+  .fila .puntaje { font-variant-numeric: tabular-nums; font-weight:600; min-width:2ch; text-align:right; }
+  .fila.ganador .nombre { font-weight:600; }
+  .vacio { color:var(--suave); padding:24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SCOUT PICKS</h1>
+  <span id="conexion">Conectando…</span>
+</header>
+<nav id="filtros"></nav>
+<main id="lista"><p class="vacio">Cargando partidos…</p></main>
+
+<script>
+// Esta página usa la misma API que la app móvil: REST para cargar y WebSocket para lo que cambia.
+const API = location.origin;
+let deporteActivo = "todos";
+let mostrar = "en-curso";          // "en-curso" = en vivo + programados + finalizados de hoy
+const partidos = new Map();         // id -> partido
+
+const escapar = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+
+async function cargarDeportes() {
+  const deportes = await (await fetch(`${API}/api/deportes`)).json();
+  const nav = document.getElementById("filtros");
+  const opciones = [{ id: "vivo", nombre: "🔴 En vivo" }, { id: "todos", nombre: "Todos" }, ...deportes];
+  nav.innerHTML = opciones.map(d => `<button data-id="${escapar(d.id)}">${escapar(d.nombre)}</button>`).join("");
+  nav.onclick = e => {
+    const id = e.target.dataset.id; if (!id) return;
+    if (id === "vivo") { mostrar = "vivo"; deporteActivo = "todos"; } else { mostrar = "en-curso"; deporteActivo = id; }
+    pintar();
+  };
+}
+
+async function cargarPartidos() {
+  const lista = await (await fetch(`${API}/api/partidos`)).json();
+  partidos.clear();
+  lista.forEach(p => partidos.set(p.id, p));
+  pintar();
+}
+
+function hora(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString("es-PE", { weekday:"short", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit" });
+}
+
+function tarjeta(p) {
+  const vivo = p.estado === "EN_VIVO";
+  const estado = vivo ? `<span class="vivo">● ${escapar(p.detalle || "En vivo")}</span>`
+               : p.estado === "PROGRAMADO" ? escapar(hora(p.inicio)) : escapar(p.detalle);
+  const filas = p.participantes.slice(0, 10).map(x => `
+      <div class="fila ${x.ganador ? "ganador" : ""}">
+        ${x.posicion && p.participantes.length > 2 ? `<span>${x.posicion}.</span>` : ""}
+        ${x.logo ? `<img src="${escapar(x.logo)}" alt="" loading="lazy">` : ""}
+        <span class="nombre">${escapar(x.nombre)}</span>
+        <span class="puntaje">${escapar(x.puntaje ?? "")}</span>
+      </div>`).join("");
+  return `<div class="partido" id="p-${escapar(p.id)}">
+      <div class="cabecera"><span>${escapar(p.nombre !== p.evento ? p.evento : "")}</span>${estado}</div>${filas}</div>`;
+}
+
+function pintar() {
+  document.querySelectorAll("nav button").forEach(b =>
+    b.classList.toggle("activo", mostrar === "vivo" ? b.dataset.id === "vivo" : b.dataset.id === deporteActivo));
+
+  const orden = { EN_VIVO: 0, PROGRAMADO: 1, FINALIZADO: 2, SUSPENDIDO: 3 };
+  const visibles = [...partidos.values()]
+    .filter(p => mostrar !== "vivo" || p.estado === "EN_VIVO")
+    .filter(p => deporteActivo === "todos" || p.deporte === deporteActivo)
+    .sort((a, b) => orden[a.estado] - orden[b.estado] || a.inicio.localeCompare(b.inicio));
+
+  const porLiga = new Map();
+  visibles.forEach(p => { if (!porLiga.has(p.liga)) porLiga.set(p.liga, []); porLiga.get(p.liga).push(p); });
+
+  document.getElementById("lista").innerHTML = visibles.length === 0
+    ? `<p class="vacio">No hay partidos para mostrar.</p>`
+    : [...porLiga].map(([liga, ps]) => `<h2>${escapar(liga)}</h2>${ps.map(tarjeta).join("")}`).join("");
+}
+
+function conectarWebSocket() {
+  const ws = new WebSocket(`${API.replace(/^http/, "ws")}/ws/en-vivo`);
+  const estado = document.getElementById("conexion");
+  ws.onopen = () => { estado.textContent = "Tiempo real"; estado.className = "ok"; };
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    msg.partidos.forEach(p => partidos.set(p.id, p));
+    pintar();
+    if (msg.tipo === "cambio") msg.partidos.forEach(p => {
+      const el = document.getElementById(`p-${p.id}`);
+      if (el) { el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1500); }
+    });
+  };
+  ws.onclose = () => { estado.textContent = "Reconectando…"; estado.className = ""; setTimeout(conectarWebSocket, 3000); };
+}
+
+cargarDeportes().then(cargarPartidos).catch(() => {
+  document.getElementById("lista").innerHTML = `<p class="vacio">No se pudo conectar con la API.</p>`;
+});
+setInterval(cargarPartidos, 60000); // respaldo por si se pierde algún mensaje del WebSocket
+conectarWebSocket();
+</script>
+</body>
+</html>

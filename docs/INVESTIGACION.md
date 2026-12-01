@@ -124,7 +124,7 @@ Actualizar un marcador en vivo cada 60 s significa 60 × 24 = **1 440 peticiones
 | Estadísticas de jugadores (*scouting*) | BALLDONTLIE / API-Sports (pocas consultas al día, guardadas) |
 | Entregar a la app y la web | **Backend propio** con caché + REST + WebSocket/SSE |
 
-**Siguiente paso propuesto:** crear el backend mínimo con un solo recolector (ESPN, fútbol Liga 1) y un endpoint `GET /api/partidos/en-vivo`. Después se agregan deportes uno por uno.
+**Implementación:** esta arquitectura ya está construida en [`backend/`](../backend/README.md). Es Kotlin + Ktor con 32 ligas de 12 deportes, ESPN y OpenLigaDB como fuentes, caché en memoria, REST y WebSocket.
 
 ---
 
