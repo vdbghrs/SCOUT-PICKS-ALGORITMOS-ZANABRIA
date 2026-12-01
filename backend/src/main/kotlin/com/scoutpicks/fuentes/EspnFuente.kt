@@ -1,5 +1,6 @@
 package com.scoutpicks.fuentes
 
+import com.scoutpicks.modelo.Catalogo
 import com.scoutpicks.modelo.Estado
 import com.scoutpicks.modelo.Liga
 import com.scoutpicks.modelo.Partido
@@ -31,23 +32,68 @@ class EspnFuente(private val http: HttpClient) : FuenteDeportiva {
 
     override val nombre = "espn"
 
-    override suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate?): List<Partido> {
-        val texto = http.get("$URL_BASE/${liga.ruta}/scoreboard") {
+    override suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate?): ResultadoFuente {
+        val texto = descargar("$URL_BASE/${liga.ruta}/scoreboard", fecha)
+        val raiz = Json.parseToJsonElement(texto).obj
+        val nombreLiga = raiz?.get("leagues").arr.firstOrNull()?.obj?.texto("name")
+        // Las ligas descubiertas no tienen nombre propio: usamos el que manda ESPN.
+        val ligaConNombre = if (!liga.destacada && nombreLiga != null) liga.copy(nombre = nombreLiga) else liga
+        return ResultadoFuente(convertir(raiz, ligaConNombre), nombreLiga)
+    }
+
+    /**
+     * BARRIDO: ESPN tiene un "scoreboard" que junta TODAS las ligas de un deporte (p. ej. soccer/all,
+     * ~90 partidos de ~20 ligas en una sola petición de 57 KB con gzip). Lo usamos para refrescar
+     * los marcadores en vivo de todo el fútbol con 1 petición en vez de 1 por liga.
+     * Los partidos vuelven con una liga "genérica": el almacén solo copia el marcador/estado.
+     */
+    suspend fun barrido(deporteEspn: String): List<Partido> {
+        val generica = Liga("barrido-$deporteEspn", "", "", nombre, "$deporteEspn/all")
+        return convertir(Json.parseToJsonElement(descargar("$URL_BASE/$deporteEspn/all/scoreboard", null)).obj, generica)
+    }
+
+    /**
+     * DESCUBRIMIENTO: lista todas las ligas que ESPN tiene para cada deporte de [Catalogo.deportesEspn]
+     * (~360 en total) usando su API "core":  sports.core.api.espn.com/v2/sports/{deporte}/leagues
+     * Cada elemento es un enlace ".../leagues/{slug}?..." de donde sacamos el slug.
+     */
+    suspend fun descubrirLigas(): List<Liga> =
+        Catalogo.deportesEspn.flatMap { (deporteEspn, deporte) ->
+            try {
+                val texto = http.get("$URL_CORE/$deporteEspn/leagues") { parameter("limit", 1000) }.bodyAsText()
+                slugsDeLigas(texto).map { slug ->
+                    Liga(Catalogo.idDescubierta(deporteEspn, slug), slug, deporte.first, nombre, "$deporteEspn/$slug")
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList() // si un deporte falla, seguimos con los demás
+            }
+        }
+
+    private suspend fun descargar(url: String, fecha: LocalDate?): String =
+        http.get(url) {
             parameter("lang", "es")   // nombres de eventos en español ("X en Y")
             if (fecha != null) parameter("dates", fecha.format(DateTimeFormatter.BASIC_ISO_DATE))
         }.bodyAsText()
-        return convertir(texto, liga)
-    }
 
     companion object {
         private const val URL_BASE = "https://site.api.espn.com/apis/site/v2/sports"
+        private const val URL_CORE = "https://sports.core.api.espn.com/v2/sports"
 
         /** En golf vienen ~150 jugadores; mandamos solo los primeros para no inflar la respuesta. */
         private const val MAX_PARTICIPANTES = 30
 
+        /** Saca los slugs ("eng.1", "nba"...) de la lista de ligas de la API core. */
+        fun slugsDeLigas(json: String): List<String> =
+            Json.parseToJsonElement(json).obj?.get("items").arr.mapNotNull { item ->
+                item.obj?.texto("\$ref")?.substringAfter("/leagues/", "")?.substringBefore("?")?.takeIf { it.isNotBlank() }
+            }
+
         /** Convierte el JSON de ESPN a nuestra lista de [Partido]. Es pública para poder probarla. */
-        fun convertir(json: String, liga: Liga): List<Partido> {
-            val raiz = Json.parseToJsonElement(json).obj ?: return emptyList()
+        fun convertir(json: String, liga: Liga): List<Partido> = convertir(Json.parseToJsonElement(json).obj, liga)
+
+        private fun convertir(raiz: JsonObject?, liga: Liga): List<Partido> {
+            if (raiz == null) return emptyList()
             val eventos = raiz["events"].arr
 
             return eventos.flatMap { evento ->

@@ -28,9 +28,9 @@ class OpenLigaDbFuente(
     override val nombre = "openligadb"
 
     /** OpenLigaDB devuelve la jornada actual; ignora [fecha]. */
-    override suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate?): List<Partido> {
+    override suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate?): ResultadoFuente {
         val texto = http.get("https://api.openligadb.de/getmatchdata/${liga.ruta}").bodyAsText()
-        return convertir(texto, liga, ahora())
+        return ResultadoFuente(convertir(texto, liga, ahora()))
     }
 
     companion object {

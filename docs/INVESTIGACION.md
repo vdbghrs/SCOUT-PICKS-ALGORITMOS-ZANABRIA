@@ -124,7 +124,14 @@ Actualizar un marcador en vivo cada 60 s significa 60 × 24 = **1 440 peticiones
 | Estadísticas de jugadores (*scouting*) | BALLDONTLIE / API-Sports (pocas consultas al día, guardadas) |
 | Entregar a la app y la web | **Backend propio** con caché + REST + WebSocket/SSE |
 
-**Implementación:** esta arquitectura ya está construida en [`backend/`](../backend/README.md). Es Kotlin + Ktor con 32 ligas de 12 deportes, ESPN y OpenLigaDB como fuentes, caché en memoria, REST y WebSocket.
+**Implementación:** esta arquitectura ya está construida en [`backend/`](../backend/README.md). Es Kotlin + Ktor con ESPN y OpenLigaDB como fuentes, caché en memoria, REST y WebSocket.
+
+**Mejoras de cobertura y tiempos (01/12/2026):**
+- La API "core" de ESPN (`sports.core.api.espn.com/v2/sports/{deporte}/leagues`) lista **~360 ligas en 16 deportes**. El backend las descubre solo.
+- El CDN de ESPN guarda las respuestas solo **2 s** (`Cache-Control: max-age=2`), así que consultar cada 10 s da datos frescos.
+- ESPN acepta **gzip**: `soccer/all` baja de 936 KB a 57 KB.
+- `soccer/all` trae el fútbol de muchas ligas en **una sola petición**: se usa como "barrido" para los marcadores en vivo.
+- Con frecuencia adaptativa (10 s en vivo … 60 min fuera de temporada), 361 ligas cuestan **5 a 7 peticiones por minuto** sin partidos en vivo.
 
 ---
 

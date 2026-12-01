@@ -23,7 +23,7 @@ class ConsultaPorFecha(fuentes: List<FuenteDeportiva>) {
             if (guardado.plusSeconds(DURACION_SEGUNDOS).isAfter(Instant.now())) return partidos
         }
         val fuente = fuentesPorNombre.getValue(liga.fuente)
-        val partidos = fuente.obtenerPartidos(liga, fecha)
+        val partidos = fuente.obtenerPartidos(liga, fecha).partidos
         cache[clave] = Instant.now() to partidos
         if (cache.size > 500) cache.clear() // límite simple para no llenar la memoria
         return partidos

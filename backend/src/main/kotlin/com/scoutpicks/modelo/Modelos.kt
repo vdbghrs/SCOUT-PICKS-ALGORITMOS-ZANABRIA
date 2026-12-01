@@ -47,6 +47,7 @@ data class Liga(
     val deporte: String,  // id del deporte, p. ej. "futbol"
     val fuente: String,   // "espn" u "openligadb"
     val ruta: String,     // cómo la llama la fuente, p. ej. "soccer/per.1"
+    val destacada: Boolean = false, // true = elegida a mano (nombre en español); false = descubierta sola
 )
 
 @Serializable
@@ -61,6 +62,19 @@ data class EstadoLiga(
     val partidos: Int,
     val enVivo: Int,
     val error: String? = null,
+    val intervaloSegundos: Long? = null, // cada cuánto se está consultando ahora esta liga
+)
+
+/** Respuesta de /api/estado: resumen general + detalle por liga. */
+@Serializable
+data class EstadoGeneral(
+    val ligas: Int,
+    val ligasConPartidos: Int,
+    val partidos: Int,
+    val enVivo: Int,
+    val peticionesUltimoMinuto: Int,
+    val peticionesTotales: Long,
+    val detalle: List<EstadoLiga>,
 )
 
 /** Mensaje que se envía por WebSocket. tipo = "inicial" o "cambio". */

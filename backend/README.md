@@ -1,28 +1,52 @@
 # SCOUT PICKS API (backend)
 
 API propia, en **Kotlin + Ktor**, que junta datos deportivos **gratis** de varias fuentes y se los entrega a la app móvil y a la web.
-Sigue **32 ligas de 12 deportes**: fútbol (Liga 1 Perú, Libertadores, Europa…), NBA, NFL, MLB, NHL, tenis, UFC, F1, golf, vóley, rugby y lacrosse.
-
-Por qué está hecha así: ver [`../docs/INVESTIGACION.md`](../docs/INVESTIGACION.md).
-
-## Cómo funciona
+Sigue **361 ligas de 16 deportes**, que se descubren solas al arrancar: 221 de fútbol, básquet, fútbol americano, béisbol, hockey, tenis, MMA, automovilismo, golf, vóley, rugby, rugby league, fútbol australiano, lacrosse, hockey sobr## Cómo funciona
 
 ```
-ESPN / OpenLigaDB ──▶ Recolector (cada 20 s si hay partidos en vivo, cada 5 min si no)
+                    ┌─ Descubrimiento (al arrancar y cada 24 h): ~360 ligas de ESPN
+ESPN / OpenLigaDB ──┼─ 1 corrutina por liga, con frecuencia adaptativa (tabla de abajo)
+                    └─ Barrido de fútbol: "soccer/all" (todo el fútbol) cada 10 s si hay partidos
                           │
                           ▼
                  Adaptador de cada fuente ──▶ modelo único "Partido"
                           │
                           ▼
-                 AlmacenPartidos (caché en memoria) ──▶ REST  /api/...
-                                                   └──▶ WebSocket /ws/en-vivo (solo cambios)
+                 AlmacenPartidos (caché en memoria) ──▶ REST  /api/...  (gzip)
+                                                   └──▶ WebSocket /ws/en-vivo (solo cambios, filtrable)
 ```
+
+### Optimización de tiempos
+
+| Situación de la liga | Se consulta cada |
+|---|---|
+| Partido **en vivo** | **10 s** (la caché de ESPN dura 2 s, así que el dato llega fresco) |
+| En vivo, liga de fútbol cubierta por el barrido | 60 s (el barrido ya refresca el marcador cada 10 s) |
+| Partido que empieza en < 15 min (o ya debió empezar) | 30 s |
+| Partido en < 6 h | 3 min |
+| Partido en < 48 h, o uno terminó hace < 12 h | 15 min |
+| Nada cerca (fuera de temporada) | 60 min |
+| Error | 1, 2, 4, 8... hasta 30 min |
+
+Además:
+- **gzip con ESPN**: `soccer/all` baja de 936 KB a 57 KB (unas 16 veces menos, y 2,5 veces más rápido).
+- **gzip en nuestra API**: `/api/partidos` baja de 697 KB a 79 KB para el celular.
+- **Máximo 8 peticiones a la vez** a ESPN y arranque escalonado, para no saturarla.
+- **WebSocket filtrable** (`?deporte=futbol`): el celular solo recibe lo que muestra.
+
+Medido el 01/12/2026: con **361 ligas** el servidor hace **5 a 7 peticiones por minuto** cuando no hay partidos en vivo (unos 50 ms de red por petición con gzip).
+Con partidos en vivo sube a unas 6 peticiones por minuto por cada liga en juego, más el barrido.
+`GET /api/estado` muestra en todo momento las peticiones del último minuto y el intervalo de cada liga.
 
 | Carpeta | Qué hay |
 |---|---|
-| `modelo/` | `Partido`, `Participante`, `Estado`, `Liga` y el `Catalogo` de ligas |
-| `fuentes/` | `FuenteDeportiva` (interfaz) + `EspnFuente` y `OpenLigaDbFuente` (adaptadores) |
-| `servicio/` | `Recolector` (bucle de consultas), `AlmacenPartidos` (caché), `ConsultaPorFecha` |
+| `modelo/` | `Partido`, `Participante`, `Estado`, `Liga` y el `Catalogo` (deportes y ligas destacadas) |
+| `fuentes/` | `FuenteDeportiva` (interfaz) + `EspnFuente` (scoreboard, barrido y descubrimiento) y `OpenLigaDbFuente` |
+| `servicio/` | `Recolector` (frecuencia adaptativa), `RegistroLigas`, `AlmacenPartidos` (caché), `ConsultaPorFecha` |
+| `rutas/` | Los endpoints |
+| `resources/static/index.html` | Página web de demostración que consume la API |
+
+`Recolector` (bucle de consultas), `AlmacenPartidos` (caché), `ConsultaPorFecha` |
 | `rutas/` | Los endpoints |
 | `resources/static/index.html` | Página web de demostración que consume la API |
 
@@ -49,13 +73,13 @@ Pruebas: `./gradlew test`. Puerto: variable de entorno `PORT` (por defecto 8080)
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/api/deportes` | Deportes disponibles |
-| GET | `/api/ligas?deporte=futbol` | Ligas (filtro opcional) |
-| GET | `/api/partidos?deporte=&liga=&estado=` | Partidos actuales en caché. `estado`: `PROGRAMADO`, `EN_VIVO`, `FINALIZADO`, `SUSPENDIDO` |
-| GET | `/api/partidos/en-vivo` | Solo los que se están jugando |
+| GET | `/api/ligas?deporte=futbol&destacadas=true` | Ligas (filtros opcionales) |
+| GET | `/api/partidos?deporte=&liga=&estado=&destacadas=true&cercanos=true` | Partidos en caché. `estado`: `PROGRAMADO`, `EN_VIVO`, `FINALIZADO`, `SUSPENDIDO`. `cercanos=true`: solo los en vivo o entre ayer y la próxima semana (**recomendado para la app**) |
+| GET | `/api/partidos/en-vivo?deporte=` | Solo los que se están jugando |
 | GET | `/api/partidos/{id}` | Un partido |
 | GET | `/api/ligas/{id}/partidos?fecha=2026-12-04` | Partidos de cualquier fecha (hora de Perú/EE. UU. Este). Se guardan 5 min en caché |
-| GET | `/api/estado` | Estado del recolector por liga (última actualización y errores) |
-| WS | `/ws/en-vivo` | Primero envía `{"tipo":"inicial","partidos":[...]}` y después `{"tipo":"cambio","partidos":[...]}` cada vez que algo cambia |
+| GET | `/api/estado` | Resumen (ligas, partidos, peticiones por minuto) y detalle por liga (intervalo actual y errores) |
+| WS | `/ws/en-vivo?deporte=&liga=` | Primero envía `{"tipo":"inicial","partidos":[...]}` y después `{"tipo":"cambio","partidos":[...]}` cada vez que algo cambia |
 
 Ejemplo de `Partido`:
 ```json
@@ -88,12 +112,13 @@ const val BASE_URL = "http://10.0.2.2:8080/"
 
 interface ScoutPicksApi {
     @GET("api/partidos/en-vivo") suspend fun enVivo(): List<Partido>
-    @GET("api/partidos") suspend fun partidos(@Query("deporte") deporte: String? = null): List<Partido>
+    @GET("api/partidos") suspend fun partidos(@Query("deporte") deporte: String? = null,
+                                            @Query("cercanos") cercanos: Boolean = true): List<Partido>
     @GET("api/ligas/{id}/partidos") suspend fun porFecha(@Path("id") liga: String, @Query("fecha") fecha: String): List<Partido>
 }
 
 // Tiempo real con WebSocket (OkHttp):
-val request = Request.Builder().url("ws://10.0.2.2:8080/ws/en-vivo").build()
+val request = Request.Builder().url("ws://10.0.2.2:8080/ws/en-vivo?deporte=futbol").build()
 OkHttpClient().newWebSocket(request, object : WebSocketListener() {
     override fun onMessage(webSocket: WebSocket, text: String) {
         // text = {"tipo":"cambio","partidos":[...]} -> actualizar el UiState del ViewModel
@@ -114,7 +139,7 @@ Hay un ejemplo completo en `src/main/resources/static/index.html`.
 
 ## Agregar más
 
-- **Otra liga de ESPN:** una línea en `modelo/Catalogo.kt`, por ejemplo `espn("futbol-ecuador", "LigaPro Ecuador", "futbol", "soccer/ecu.1")`.
+- **Ligas de ESPN:** se descubren solas. Para que una salga con nombre en español entre las destacadas, agrega una línea en `modelo/Catalogo.kt`, por ejemplo `espn("futbol-ecuador", "LigaPro Ecuador", "futbol", "soccer/ecu.1")`.
 - **Otra fuente** (p. ej. MLB StatsAPI): una clase que implemente `FuenteDeportiva`, registrada en `Application.kt`.
 
 ## Publicarla gratis en internet

@@ -24,12 +24,14 @@ dependencies {
     implementation("io.ktor:ktor-server-websockets:$ktor")
     implementation("io.ktor:ktor-server-call-logging:$ktor")
     implementation("io.ktor:ktor-server-status-pages:$ktor")
+    implementation("io.ktor:ktor-server-compression:$ktor") // respuestas gzip -> menos datos al celular
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktor")
 
     // Cliente HTTP (para consultar ESPN, OpenLigaDB, ...)
     implementation("io.ktor:ktor-client-core:$ktor")
     implementation("io.ktor:ktor-client-cio:$ktor")
     implementation("io.ktor:ktor-client-content-negotiation:$ktor")
+    implementation("io.ktor:ktor-client-encoding:$ktor") // pedir gzip a ESPN: 936 KB -> 57 KB
 
     implementation("ch.qos.logback:logback-classic:1.5.18")
 

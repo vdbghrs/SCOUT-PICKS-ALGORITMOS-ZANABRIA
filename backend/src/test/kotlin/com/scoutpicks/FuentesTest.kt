@@ -18,7 +18,7 @@ class FuentesTest {
 
     @Test
     fun `ESPN futbol - Liga 1 Peru con local y visitante`() {
-        val partidos = EspnFuente.convertir(leer("espn_futbol_peru.json"), Catalogo.liga("futbol-peru")!!)
+        val partidos = EspnFuente.convertir(leer("espn_futbol_peru.json"), Catalogo.destacada("futbol-peru")!!)
 
         assertEquals(1, partidos.size)
         val p = partidos.first()
@@ -40,7 +40,7 @@ class FuentesTest {
             .replace("\"shortDetail\":\"Scheduled\"", "\"shortDetail\":\"45'\"")
             .replaceFirst("\"score\":\"0\"", "\"score\":\"1\"")
 
-        val p = EspnFuente.convertir(enVivo, Catalogo.liga("futbol-peru")!!).single()
+        val p = EspnFuente.convertir(enVivo, Catalogo.destacada("futbol-peru")!!).single()
 
         assertEquals(Estado.EN_VIVO, p.estado)
         assertEquals("45'", p.detalle)
@@ -50,7 +50,7 @@ class FuentesTest {
 
     @Test
     fun `ESPN tenis - lee los partidos dentro de groupings y arma el marcador por sets`() {
-        val partidos = EspnFuente.convertir(leer("espn_tenis_wta.json"), Catalogo.liga("tenis-wta")!!)
+        val partidos = EspnFuente.convertir(leer("espn_tenis_wta.json"), Catalogo.destacada("tenis-wta")!!)
 
         assertTrue(partidos.size >= 30, "se esperaban los partidos de singles y dobles")
         val terminado = partidos.first { it.estado == Estado.FINALIZADO }
@@ -61,7 +61,7 @@ class FuentesTest {
 
     @Test
     fun `ESPN F1 - una sesion por competencia, pilotos ordenados por posicion`() {
-        val partidos = EspnFuente.convertir(leer("espn_f1.json"), Catalogo.liga("f1")!!)
+        val partidos = EspnFuente.convertir(leer("espn_f1.json"), Catalogo.destacada("f1")!!)
 
         assertEquals(5, partidos.size) // FP1, FP2/Sprint..., Qualifying, Race
         val sesion = partidos.first()
@@ -73,7 +73,7 @@ class FuentesTest {
     @Test
     fun `OpenLigaDB - 3 Liga alemana con marcador final`() {
         val ahora = Instant.parse("2026-12-01T12:00:00Z")
-        val partidos = OpenLigaDbFuente.convertir(leer("openligadb_bl3.json"), Catalogo.liga("futbol-alemania-3")!!, ahora)
+        val partidos = OpenLigaDbFuente.convertir(leer("openligadb_bl3.json"), Catalogo.destacada("futbol-alemania-3")!!, ahora)
 
         assertEquals(10, partidos.size)
         val p = partidos.first { it.nombre == "SV Wehen Wiesbaden vs SV Meppen" }
@@ -84,7 +84,7 @@ class FuentesTest {
 
     @Test
     fun `Almacen - solo avisa los partidos que cambiaron`() {
-        val liga = Catalogo.liga("futbol-peru")!!
+        val liga = Catalogo.destacada("futbol-peru")!!
         val partidos = EspnFuente.convertir(leer("espn_futbol_peru.json"), liga)
         val almacen = AlmacenPartidos()
 

@@ -40,26 +40,28 @@
 <script>
 // Esta página usa la misma API que la app móvil: REST para cargar y WebSocket para lo que cambia.
 const API = location.origin;
-let deporteActivo = "todos";
-let mostrar = "en-curso";          // "en-curso" = en vivo + programados + finalizados de hoy
+let vista = "destacadas";           // "vivo" | "destacadas" | "todos" | id de un deporte
 const partidos = new Map();         // id -> partido
+let ligasDestacadas = new Set();
 
 const escapar = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 
 async function cargarDeportes() {
-  const deportes = await (await fetch(`${API}/api/deportes`)).json();
+  const [deportes, destacadas] = await Promise.all([
+    fetch(`${API}/api/deportes`).then(r => r.json()),
+    fetch(`${API}/api/ligas?destacadas=true`).then(r => r.json()),
+  ]);
+  ligasDestacadas = new Set(destacadas.map(l => l.id));
   const nav = document.getElementById("filtros");
-  const opciones = [{ id: "vivo", nombre: "🔴 En vivo" }, { id: "todos", nombre: "Todos" }, ...deportes];
+  const opciones = [{ id: "vivo", nombre: "🔴 En vivo" }, { id: "destacadas", nombre: "⭐ Destacadas" },
+                    { id: "todos", nombre: "Todos" }, ...deportes];
   nav.innerHTML = opciones.map(d => `<button data-id="${escapar(d.id)}">${escapar(d.nombre)}</button>`).join("");
-  nav.onclick = e => {
-    const id = e.target.dataset.id; if (!id) return;
-    if (id === "vivo") { mostrar = "vivo"; deporteActivo = "todos"; } else { mostrar = "en-curso"; deporteActivo = id; }
-    pintar();
-  };
+  nav.onclick = e => { const id = e.target.dataset.id; if (id) { vista = id; pintar(); } };
 }
 
 async function cargarPartidos() {
-  const lista = await (await fetch(`${API}/api/partidos`)).json();
+  // cercanos=true: en vivo o entre ayer y la próxima semana (sin partidos viejos de ligas fuera de temporada)
+  const lista = await (await fetch(`${API}/api/partidos?cercanos=true`)).json();
   partidos.clear();
   lista.forEach(p => partidos.set(p.id, p));
   pintar();
@@ -86,13 +88,14 @@ function tarjeta(p) {
 }
 
 function pintar() {
-  document.querySelectorAll("nav button").forEach(b =>
-    b.classList.toggle("activo", mostrar === "vivo" ? b.dataset.id === "vivo" : b.dataset.id === deporteActivo));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("activo", b.dataset.id === vista));
 
   const orden = { EN_VIVO: 0, PROGRAMADO: 1, FINALIZADO: 2, SUSPENDIDO: 3 };
   const visibles = [...partidos.values()]
-    .filter(p => mostrar !== "vivo" || p.estado === "EN_VIVO")
-    .filter(p => deporteActivo === "todos" || p.deporte === deporteActivo)
+    .filter(p => vista === "todos"
+      || (vista === "vivo" && p.estado === "EN_VIVO")
+      || (vista === "destacadas" && ligasDestacadas.has(p.ligaId))
+      || p.deporte === vista)
     .sort((a, b) => orden[a.estado] - orden[b.estado] || a.inicio.localeCompare(b.inicio));
 
   const porLiga = new Map();

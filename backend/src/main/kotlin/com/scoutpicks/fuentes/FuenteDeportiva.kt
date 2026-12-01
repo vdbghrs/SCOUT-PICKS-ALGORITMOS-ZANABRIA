@@ -16,8 +16,11 @@ interface FuenteDeportiva {
     val nombre: String
 
     /** Partidos de [liga]. Si [fecha] es null, la fuente devuelve los "de hoy" o la jornada actual. */
-    suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate? = null): List<Partido>
+    suspend fun obtenerPartidos(liga: Liga, fecha: LocalDate? = null): ResultadoFuente
 }
+
+/** Lo que devuelve una fuente: los partidos y, si lo sabe, el nombre oficial de la liga. */
+data class ResultadoFuente(val partidos: List<Partido>, val nombreLiga: String? = null)
 
 /**
  * Convierte fechas como "2026-12-05T01:30Z" o "2026-11-29T15:30:00Z" al formato estándar

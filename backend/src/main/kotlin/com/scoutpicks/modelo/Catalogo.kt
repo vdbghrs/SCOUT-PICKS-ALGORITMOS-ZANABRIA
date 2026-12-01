@@ -1,29 +1,41 @@
 package com.scoutpicks.modelo
 
 /**
- * Lista de ligas que la API sigue. Para agregar una liga, basta con agregar una línea.
+ * Datos fijos de la API:
+ *  - [deportesEspn]: qué deportes de ESPN se exploran y cómo los llamamos nosotros.
+ *  - [destacadas]: ligas elegidas a mano, con nombre en español. Aparecen primero y se consultan primero.
  *
- * Rutas de ESPN: https://site.api.espn.com/apis/site/v2/sports/{ruta}/scoreboard
- * (todas fueron probadas el 01/12/2026).
+ * El resto de ligas (unas 360) se DESCUBREN solas al arrancar (ver EspnFuente.descubrirLigas).
  */
 object Catalogo {
 
-    val nombresDeporte = mapOf(
-        "futbol" to "Fútbol",
-        "basquet" to "Básquet",
-        "futbol-americano" to "Fútbol americano",
-        "beisbol" to "Béisbol",
-        "hockey" to "Hockey",
-        "tenis" to "Tenis",
-        "mma" to "MMA",
-        "automovilismo" to "Automovilismo",
-        "golf" to "Golf",
-        "voley" to "Vóley",
-        "rugby" to "Rugby",
-        "lacrosse" to "Lacrosse",
+    /** deporte en ESPN -> (id nuestro, nombre visible). */
+    val deportesEspn: Map<String, Pair<String, String>> = linkedMapOf(
+        "soccer" to ("futbol" to "Fútbol"),
+        "basketball" to ("basquet" to "Básquet"),
+        "football" to ("futbol-americano" to "Fútbol americano"),
+        "baseball" to ("beisbol" to "Béisbol"),
+        "hockey" to ("hockey" to "Hockey sobre hielo"),
+        "tennis" to ("tenis" to "Tenis"),
+        "mma" to ("mma" to "MMA"),
+        "racing" to ("automovilismo" to "Automovilismo"),
+        "golf" to ("golf" to "Golf"),
+        "volleyball" to ("voley" to "Vóley"),
+        "rugby" to ("rugby" to "Rugby"),
+        "rugby-league" to ("rugby-league" to "Rugby League"),
+        "australian-football" to ("futbol-australiano" to "Fútbol australiano"),
+        "lacrosse" to ("lacrosse" to "Lacrosse"),
+        "field-hockey" to ("hockey-cesped" to "Hockey sobre césped"),
+        "water-polo" to ("waterpolo" to "Waterpolo"),
     )
 
-    val ligas: List<Liga> = listOf(
+    val nombresDeporte: Map<String, String> = deportesEspn.values.toMap()
+
+    /** Id nuestro de una liga descubierta: "futbol-col.2", "basquet-nba-development"... */
+    fun idDescubierta(deporteEspn: String, slug: String): String =
+        "${deportesEspn[deporteEspn]?.first ?: deporteEspn}-$slug"
+
+    val destacadas: List<Liga> = listOf(
         // ---------- Fútbol ----------
         espn("futbol-peru", "Liga 1 Perú", "futbol", "soccer/per.1"),
         espn("futbol-libertadores", "Copa Libertadores", "futbol", "soccer/conmebol.libertadores"),
@@ -42,7 +54,7 @@ object Catalogo {
         espn("futbol-champions", "UEFA Champions League", "futbol", "soccer/uefa.champions"),
         espn("futbol-mundial", "Copa del Mundo", "futbol", "soccer/fifa.world"),
         // ESPN no tiene la 3. Liga alemana: la tomamos de OpenLigaDB (segunda fuente).
-        Liga("futbol-alemania-3", "3. Liga Alemania", "futbol", "openligadb", "bl3"),
+        Liga("futbol-alemania-3", "3. Liga Alemania", "futbol", "openligadb", "bl3", destacada = true),
 
         // ---------- Básquet ----------
         espn("basquet-nba", "NBA", "basquet", "basketball/nba"),
@@ -64,13 +76,8 @@ object Catalogo {
         espn("lacrosse-pll", "Premier Lacrosse League", "lacrosse", "lacrosse/pll"),
     )
 
-    fun liga(id: String): Liga? = ligas.find { it.id == id }
-
-    fun deportes(): List<Deporte> =
-        ligas.groupBy { it.deporte }.map { (id, ligas) ->
-            Deporte(id, nombresDeporte[id] ?: id, ligas.size)
-        }
+    fun destacada(id: String): Liga? = destacadas.find { it.id == id }
 
     private fun espn(id: String, nombre: String, deporte: String, ruta: String) =
-        Liga(id, nombre, deporte, "espn", ruta)
+        Liga(id, nombre, deporte, "espn", ruta, destacada = true)
 }
