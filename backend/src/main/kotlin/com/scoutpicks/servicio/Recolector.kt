@@ -9,6 +9,7 @@ import com.scoutpicks.modelo.EstadoGeneral
 import com.scoutpicks.modelo.EstadoLiga
 import com.scoutpicks.modelo.Liga
 import com.scoutpicks.modelo.Partido
+import io.ktor.client.plugins.ClientRequestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,9 +34,10 @@ import kotlin.time.toJavaDuration
  *
  * 1. DESCUBRIMIENTO: al arrancar (y cada 24 h) pide a ESPN la lista de todas sus ligas (~360).
  * 2. UNA CORRUTINA POR LIGA, que se adapta a lo que pasa en esa liga (ver [calcularEspera]):
- *      partido en vivo -> 10 s · empieza en <15 min -> 30 s · en <6 h -> 3 min
- *      en <48 h -> 15 min · nada cerca (fuera de temporada) -> 60 min · error -> 1, 2, 4... hasta 30 min
- * 3. BARRIDO DE FÚTBOL: 1 petición a "soccer/all" cada 10 s actualiza los marcadores de todas
+ *      partido en vivo -> 5 s · empieza en <15 min -> 30 s · en <6 h -> 3 min
+ *      en <48 h -> 15 min · nada cerca (fuera de temporada) -> 60 min
+ *      error de red -> 2 reintentos rápidos; luego 1, 2, 4... min (o 5, 10, 20 s si hay partidos en vivo)
+ * 3. BARRIDO DE FÚTBOL: 1 petición a "soccer/all" cada 5 s actualiza los marcadores de todas
  *    las ligas de fútbol que estén en ese listado. Las ligas cubiertas por el barrido bajan a 60 s.
  *
  * Además, como máximo [MAX_SIMULTANEAS] peticiones a la vez, para no saturar a ESPN.
@@ -112,8 +114,7 @@ class Recolector(
             val fuente = fuentesPorNombre[liga.fuente] ?: return log.error("No hay fuente '{}' para {}", liga.fuente, liga.id)
 
             val espera = try {
-                contar()
-                val resultado = limitador.withPermit { fuente.obtenerPartidos(liga) }
+                val resultado = conReintentos { fuente.obtenerPartidos(liga) }
                 resultado.nombreLiga?.let { registro.renombrar(liga.id, it) }
                 val partidos = resultado.partidos
                 val cambiados = almacen.actualizarLiga(liga.id, partidos)
@@ -129,10 +130,12 @@ class Recolector(
             } catch (e: Exception) {
                 fallosSeguidos++
                 val anterior = estados[liga.id]
-                val pausa = esperaTrasError(fallosSeguidos)
-                if (fallosSeguidos == 1) log.warn("{}: error al consultar {}: {}", liga.id, liga.fuente, e.message)
+                // Si la liga tiene partidos en vivo, no podemos esperar 1 minuto: reintentamos en segundos.
+                val hayVivos = almacen.partidosDe(liga.id).any { it.estado == Estado.EN_VIVO }
+                val pausa = esperaTrasError(fallosSeguidos, hayVivos)
+                if (fallosSeguidos == 1) log.warn("{}: error al consultar {}: {}", liga.id, liga.fuente, describir(e))
                 estados[liga.id] = EstadoLiga(liga.id, false, anterior?.ultimaActualizacion, anterior?.partidos ?: 0,
-                    anterior?.enVivo ?: 0, e.message ?: e::class.simpleName, pausa.inWholeSeconds)
+                    anterior?.enVivo ?: 0, describir(e), pausa.inWholeSeconds)
                 pausa
             }
             delay(espera)
@@ -148,10 +151,11 @@ class Recolector(
 
     private suspend fun barridoFutbol() {
         val espn = espn ?: return
+        var fallos = 0
         while (currentCoroutineContext().isActive) {
             val espera = try {
-                contar()
-                val partidos = limitador.withPermit { espn.barrido("soccer") }
+                val partidos = conReintentos { espn.barrido("soccer") }
+                fallos = 0
                 idsUltimoBarrido = partidos.map { it.id }.toSet()
                 val cambiados = almacen.parchar(partidos)
                 if (cambiados.isNotEmpty()) log.info("barrido fútbol: {} cambio(s)", cambiados.size)
@@ -160,12 +164,37 @@ class Recolector(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("barrido fútbol falló: {}", e.message)
-                1.minutes
+                fallos++
+                log.warn("barrido fútbol falló: {}", describir(e))
+                esperaTrasError(fallos, hayVivos = almacen.enVivo().any { it.deporte == "futbol" })
             }
             delay(espera)
         }
     }
+
+    /**
+     * Ejecuta una petición con hasta [REINTENTOS] reintentos rápidos (1 s, 2 s).
+     * La red puede fallar un instante ("No route to host", DNS); no tiene sentido esperar 1 minuto por eso.
+     * Los errores 4xx (la liga no existe, etc.) no se reintentan.
+     */
+    private suspend fun <T> conReintentos(peticion: suspend () -> T): T {
+        var intento = 0
+        while (true) {
+            try {
+                contar()
+                return limitador.withPermit { peticion() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ClientRequestException) {
+                throw e
+            } catch (e: Exception) {
+                if (++intento > REINTENTOS) throw e
+                delay(intento.seconds)
+            }
+        }
+    }
+
+    private fun describir(e: Exception) = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "error"
 
     private fun contar() {
         peticionesTotales.incrementAndGet()
@@ -176,8 +205,10 @@ class Recolector(
         const val MAX_SIMULTANEAS = 8
         const val ESCALONADO_MS = 150L
 
-        val INTERVALO_VIVO = 10.seconds          // la caché de ESPN dura 2 s: 10 s es fresco y prudente
-        val INTERVALO_VIVO_CUBIERTO = 1.minutes  // el barrido ya refresca el marcador cada 10 s
+        const val REINTENTOS = 2
+
+        val INTERVALO_VIVO = 5.seconds           // la caché de ESPN dura 1-3 s: cada 5 s llega fresco
+        val INTERVALO_VIVO_CUBIERTO = 1.minutes  // el barrido ya refresca el marcador cada 5 s
         val INTERVALO_INMINENTE = 30.seconds     // empieza en < 15 min
         val INTERVALO_PROXIMO = 3.minutes        // empieza en < 6 h
         val INTERVALO_LEJANO = 15.minutes        // partido en < 48 h, o uno terminó hace < 12 h
@@ -210,7 +241,11 @@ class Recolector(
                 inicio.isAfter(ahora.minus(3.hours.toJavaDuration()))
         }
 
-        fun esperaTrasError(fallos: Int): Duration =
-            (1.minutes * (1 shl (fallos - 1).coerceIn(0, 5))).coerceAtMost(30.minutes)
+        /** Tras un error: 1, 2, 4... hasta 30 min. Si hay partidos en vivo: 5, 10, 20... hasta 30 s. */
+        fun esperaTrasError(fallos: Int, hayVivos: Boolean = false): Duration {
+            val factor = 1 shl (fallos - 1).coerceIn(0, 5)
+            return if (hayVivos) (INTERVALO_VIVO * factor).coerceAtMost(30.seconds)
+            else (1.minutes * factor).coerceAtMost(30.minutes)
+        }
     }
 }

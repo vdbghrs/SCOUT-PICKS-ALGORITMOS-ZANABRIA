@@ -6,7 +6,7 @@ Sigue **361 ligas de 16 deportes**, que se descubren solas al arrancar: 221 de f
 ```
                     ┌─ Descubrimiento (al arrancar y cada 24 h): ~360 ligas de ESPN
 ESPN / OpenLigaDB ──┼─ 1 corrutina por liga, con frecuencia adaptativa (tabla de abajo)
-                    └─ Barrido de fútbol: "soccer/all" (todo el fútbol) cada 10 s si hay partidos
+                    └─ Barrido de fútbol: "soccer/all" (todo el fútbol) cada 5 s si hay partidos
                           │
                           ▼
                  Adaptador de cada fuente ──▶ modelo único "Partido"
@@ -20,13 +20,13 @@ ESPN / OpenLigaDB ──┼─ 1 corrutina por liga, con frecuencia adaptativa (
 
 | Situación de la liga | Se consulta cada |
 |---|---|
-| Partido **en vivo** | **10 s** (la caché de ESPN dura 2 s, así que el dato llega fresco) |
-| En vivo, liga de fútbol cubierta por el barrido | 60 s (el barrido ya refresca el marcador cada 10 s) |
+| Partido **en vivo** | **5 s** (la caché de ESPN dura 1–3 s, así que el dato llega fresco) |
+| En vivo, liga de fútbol cubierta por el barrido | 60 s (el barrido ya refresca el marcador cada 5 s) |
 | Partido que empieza en < 15 min (o ya debió empezar) | 30 s |
 | Partido en < 6 h | 3 min |
 | Partido en < 48 h, o uno terminó hace < 12 h | 15 min |
 | Nada cerca (fuera de temporada) | 60 min |
-| Error | 1, 2, 4, 8... hasta 30 min |
+| Error de red | 2 reintentos rápidos (1 s y 2 s); después 1, 2, 4... hasta 30 min, o **5, 10, 20... hasta 30 s si la liga tiene partidos en vivo** |
 
 Además:
 - **gzip con ESPN**: `soccer/all` baja de 936 KB a 57 KB (unas 16 veces menos, y 2,5 veces más rápido).
@@ -35,7 +35,9 @@ Además:
 - **WebSocket filtrable** (`?deporte=futbol`): el celular solo recibe lo que muestra.
 
 Medido el 01/12/2026: con **361 ligas** el servidor hace **5 a 7 peticiones por minuto** cuando no hay partidos en vivo (unos 50 ms de red por petición con gzip).
-Con partidos en vivo sube a unas 6 peticiones por minuto por cada liga en juego, más el barrido.
+Con partidos en vivo sube a unas 12 peticiones por minuto por cada liga en juego, más el barrido.
+
+**Atraso real medido** (tenis WTA en vivo, 01/12/2026): unos 5–17 s respecto de lo que publica ESPN. Ojo: en torneos menores ESPN solo actualiza al terminar cada game, y a veces pasa varios minutos sin publicar nada; la API no puede ser más rápida que su fuente.
 `GET /api/estado` muestra en todo momento las peticiones del último minuto y el intervalo de cada liga.
 
 | Carpeta | Qué hay |

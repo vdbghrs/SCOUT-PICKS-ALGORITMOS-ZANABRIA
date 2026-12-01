@@ -143,7 +143,13 @@ class EspnFuente(private val http: HttpClient) : FuenteDeportiva {
                 inicio = normalizarFecha(comp.texto("date") ?: comp.texto("startDate") ?: evento.texto("date")),
                 estado = estado,
                 detalle = when (estado) {
-                    Estado.EN_VIVO -> tipoEstado?.texto("shortDetail") ?: "En vivo" // "45'", "Q3 5:21", "Set 2"...
+                    // Tenis: ESPN manda "1º"; mostramos "Set 1" (el marcador son los games de cada set).
+                    Estado.EN_VIVO -> if (liga.deporte == "tenis") {
+                        (comp["status"].obj ?: evento["status"].obj)?.get("period")
+                            ?.let { (it as? JsonPrimitive)?.intOrNull }?.let { "Set $it" } ?: "En vivo"
+                    } else {
+                        tipoEstado?.texto("shortDetail") ?: "En vivo" // "45'", "Q3 5:21"...
+                    }
                     Estado.FINALIZADO -> "Final"
                     Estado.PROGRAMADO -> "Programado"
                     Estado.SUSPENDIDO -> tipoEstado?.texto("description") ?: "Suspendido"

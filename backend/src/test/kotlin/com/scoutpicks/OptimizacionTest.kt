@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** Pruebas de las optimizaciones: frecuencia adaptativa, barrido y descubrimiento. */
 class OptimizacionTest {
@@ -50,6 +51,13 @@ class OptimizacionTest {
         assertEquals(2.minutes, Recolector.esperaTrasError(2))
         assertEquals(16.minutes, Recolector.esperaTrasError(5))
         assertEquals(30.minutes, Recolector.esperaTrasError(20))
+    }
+
+    @Test
+    fun `si hay partidos en vivo, tras un error se reintenta en segundos`() {
+        assertEquals(5.seconds, Recolector.esperaTrasError(1, hayVivos = true))
+        assertEquals(10.seconds, Recolector.esperaTrasError(2, hayVivos = true))
+        assertEquals(30.seconds, Recolector.esperaTrasError(10, hayVivos = true))
     }
 
     @Test
